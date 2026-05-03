@@ -1,0 +1,72 @@
+{
+  "name": "@hnamhocit/transle",
+  "version": "0.0.1",
+  "description": "A tiny TypeScript-first i18n toolkit for modern web apps.",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "author": "Nguyen Hoang Nam",
+  "homepage": "https://github.com/hnamhocit/transle",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hnamhocit/transle.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hnamhocit/transle/issues"
+  },
+  "keywords": [
+    "i18n",
+    "translation",
+    "localization",
+    "typescript",
+    "react",
+    "intl"
+  ],
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js",
+      "require": "./dist/react.cjs"
+    }
+  },
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "prepublishOnly": "bun run test && bun run build"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "typescript": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "react": "^19.2.0",
+    "tsup": "^8.5.1",
+    "typescript": "^6.0.3",
+    "vitest": "^3.2.4"
+  }
+}
