@@ -53,11 +53,29 @@ export interface I18nInstance<
   config: CreateI18nConfig<TMessages, TDefaultLocale>;
 }
 
+export function defineLocale<const TLocale extends MessageTree>(locale: TLocale) {
+  return locale;
+}
+
+export function defineMessages<const TMessages extends Messages>(messages: TMessages) {
+  return messages;
+}
+
 export function createI18n<
   const TMessages extends Messages,
   const TDefaultLocale extends LocaleOf<TMessages>,
 >(
-  config: CreateI18nConfig<TMessages, TDefaultLocale>,
+  config: {
+    defaultLocale: TDefaultLocale;
+    fallbackLocale?: LocaleOf<TMessages>;
+    messages: TMessages;
+    persist?:
+      | boolean
+      | {
+          key?: string;
+        };
+    dev?: boolean;
+  },
 ): I18nInstance<TMessages, TDefaultLocale> {
   type Locale = LocaleOf<TMessages>;
   type Key = DotKeys<TMessages[TDefaultLocale]>;

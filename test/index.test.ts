@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createI18n } from "../src";
+import { createI18n, defineMessages } from "../src";
+import jsonMessages from "./fixtures/messages.json";
+import enJson from "./fixtures/locales/en.json";
+import viJson from "./fixtures/locales/vi.json";
+import enTs from "./fixtures/locales/en";
+import viTs from "./fixtures/locales/vi";
 
 const messages = {
   en: {
@@ -85,5 +90,50 @@ describe("createI18n", () => {
     i18n.setLocale("vi");
 
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("works with imported JSON message files", () => {
+    const i18n = createI18n({
+      defaultLocale: "en",
+      messages: jsonMessages,
+    });
+
+    expect(i18n.t("common.hello")).toBe("Hello from JSON");
+
+    i18n.setLocale("vi");
+
+    expect(i18n.t("common.hello")).toBe("Xin chao tu JSON");
+  });
+
+  it("works with one JSON file per locale", () => {
+    const i18n = createI18n({
+      defaultLocale: "en",
+      messages: defineMessages({
+        en: enJson,
+        vi: viJson,
+      }),
+    });
+
+    expect(i18n.t("common.hello")).toBe("Hello from en.json");
+
+    i18n.setLocale("vi");
+
+    expect(i18n.t("auth.signIn")).toBe("Dang nhap");
+  });
+
+  it("works with one TS file per locale", () => {
+    const i18n = createI18n({
+      defaultLocale: "en",
+      messages: defineMessages({
+        en: enTs,
+        vi: viTs,
+      }),
+    });
+
+    expect(i18n.t("common.hello")).toBe("Hello from en.ts");
+
+    i18n.setLocale("vi");
+
+    expect(i18n.t("auth.signIn")).toBe("Dang nhap");
   });
 });

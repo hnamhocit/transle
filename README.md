@@ -2,6 +2,8 @@
 
 A tiny TypeScript-first i18n toolkit for modern web apps.
 
+Website: [transle.vercel.app](https://transle.vercel.app)
+
 ## Install
 
 ```bash
@@ -175,15 +177,92 @@ i18n.setLocale("vi");
 // saves "vi" into localStorage["app_locale"]
 ```
 
+## One File Per Locale
+
+### JSON locale files
+
+```ts
+import { createI18n, defineMessages } from "@hnamhocit/transle";
+import en from "./locales/en.json";
+import vi from "./locales/vi.json";
+
+const i18n = createI18n({
+  defaultLocale: "en",
+  fallbackLocale: "en",
+  messages: defineMessages({
+    en,
+    vi,
+  }),
+});
+```
+
+If you use TypeScript with JSON imports, enable:
+
+```json
+{
+  "compilerOptions": {
+    "resolveJsonModule": true
+  }
+}
+```
+
+Each file should contain only that locale object, for example `en.json`:
+
+```json
+{
+  "common": {
+    "hello": "Hello"
+  },
+  "auth": {
+    "signIn": "Sign in"
+  }
+}
+```
+
+### TS locale files
+
+```ts
+// locales/en.ts
+import { defineLocale } from "@hnamhocit/transle";
+
+export default defineLocale({
+  common: {
+    hello: "Hello",
+  },
+  auth: {
+    signIn: "Sign in",
+  },
+});
+```
+
+```ts
+// i18n.ts
+import { createI18n, defineMessages } from "@hnamhocit/transle";
+import en from "./locales/en";
+import vi from "./locales/vi";
+
+export const i18n = createI18n({
+  defaultLocale: "en",
+  fallbackLocale: "en",
+  messages: defineMessages({
+    en,
+    vi,
+  }),
+});
+```
+
 ## API
 
 ```ts
 import { createI18n } from "@hnamhocit/transle";
 import { createI18n as createReactI18n } from "@hnamhocit/transle/react";
+import { defineLocale, defineMessages } from "@hnamhocit/transle";
 ```
 
 - `createI18n(config)` from `@hnamhocit/transle` returns an i18n instance.
 - `createI18n(config)` from `@hnamhocit/transle/react` returns a React hook with the same instance methods attached.
+- `defineLocale(locale)` preserves the locale object shape for per-locale TS files.
+- `defineMessages({ en, vi, ... })` keeps message typing when locales come from separate imports.
 - `t(key, params?)` resolves a dot-path translation key.
 - `setLocale(locale)` updates the current locale and notifies subscribers.
 - `getLocale()` returns the current locale.

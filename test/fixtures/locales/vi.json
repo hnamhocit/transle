@@ -1,0 +1,8 @@
+{
+  "common": {
+    "hello": "Xin chao tu vi.json"
+  },
+  "auth": {
+    "signIn": "Dang nhap"
+  }
+}

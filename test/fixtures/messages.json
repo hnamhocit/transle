@@ -1,0 +1,12 @@
+{
+  "en": {
+    "common": {
+      "hello": "Hello from JSON"
+    }
+  },
+  "vi": {
+    "common": {
+      "hello": "Xin chao tu JSON"
+    }
+  }
+}

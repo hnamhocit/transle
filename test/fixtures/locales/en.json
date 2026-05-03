@@ -1,0 +1,8 @@
+{
+  "common": {
+    "hello": "Hello from en.json"
+  },
+  "auth": {
+    "signIn": "Sign in"
+  }
+}
