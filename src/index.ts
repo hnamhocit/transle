@@ -174,6 +174,7 @@ export interface CreateI18nConfig<
         key?: string;
       };
   detectBrowserLocale?: boolean;
+  timeZone?: string;
   dev?: boolean;
 }
 
@@ -189,9 +190,27 @@ export interface I18nInstance<
   ) => string;
 
   formatNumber: (value: number, options?: Intl.NumberFormatOptions) => string;
+  formatCurrency: (
+    value: number,
+    currency: string,
+    options?: Omit<Intl.NumberFormatOptions, "style" | "currency">,
+  ) => string;
   formatDate: (
     value: Date | number | string,
     options?: Intl.DateTimeFormatOptions,
+  ) => string;
+  formatRelativeTime: (
+    value: number,
+    unit: Intl.RelativeTimeFormatUnit,
+    options?: Intl.RelativeTimeFormatOptions,
+  ) => string;
+  formatList: (
+    values: Iterable<string>,
+    options?: Intl.ListFormatOptions,
+  ) => string;
+  formatDisplayName: (
+    code: string,
+    options?: Intl.DisplayNamesOptions,
   ) => string;
 
   setLocale: (locale: LocaleOf<TMessages, TLoaders>) => Promise<void>;
@@ -468,9 +487,25 @@ export function createI18n<
     options?: Intl.NumberFormatOptions,
   ): string {
     try {
-      return new Intl.NumberFormat(currentLocale, options).format(value);
+      return getNumberFormatter(currentLocale, options).format(value);
     } catch {
       return String(value);
+    }
+  }
+
+  function formatCurrency(
+    value: number,
+    currency: string,
+    options?: Omit<Intl.NumberFormatOptions, "style" | "currency">,
+  ): string {
+    try {
+      return getNumberFormatter(currentLocale, {
+        ...options,
+        style: "currency",
+        currency,
+      }).format(value);
+    } catch {
+      return `${value} ${currency}`;
     }
   }
 
@@ -479,10 +514,57 @@ export function createI18n<
     options?: Intl.DateTimeFormatOptions,
   ): string {
     const date = value instanceof Date ? value : new Date(value);
+    const resolvedTimeZone = options?.timeZone ?? config.timeZone;
+    const resolvedOptions: Intl.DateTimeFormatOptions | undefined =
+      resolvedTimeZone
+        ? { ...options, timeZone: resolvedTimeZone }
+        : options;
+
     try {
-      return new Intl.DateTimeFormat(currentLocale, options).format(date);
+      return getDateTimeFormatter(currentLocale, resolvedOptions).format(date);
     } catch {
       return date.toISOString();
+    }
+  }
+
+  function formatRelativeTime(
+    value: number,
+    unit: Intl.RelativeTimeFormatUnit,
+    options?: Intl.RelativeTimeFormatOptions,
+  ): string {
+    try {
+      return getRelativeTimeFormatter(currentLocale, options).format(
+        value,
+        unit,
+      );
+    } catch {
+      return `${value} ${unit}`;
+    }
+  }
+
+  function formatList(
+    values: Iterable<string>,
+    options?: Intl.ListFormatOptions,
+  ): string {
+    const items = Array.from(values);
+    try {
+      return getListFormatter(currentLocale, options).format(items);
+    } catch {
+      return items.join(", ");
+    }
+  }
+
+  function formatDisplayName(
+    code: string,
+    options?: Intl.DisplayNamesOptions,
+  ): string {
+    const resolvedOptions: Intl.DisplayNamesOptions = options ?? {
+      type: "language",
+    };
+    try {
+      return getDisplayNamesFormatter(currentLocale, resolvedOptions).of(code) ?? code;
+    } catch {
+      return code;
     }
   }
 
@@ -534,7 +616,11 @@ export function createI18n<
   return {
     t,
     formatNumber,
+    formatCurrency,
     formatDate,
+    formatRelativeTime,
+    formatList,
+    formatDisplayName,
     setLocale,
     loadLocale,
     hydrate,
@@ -558,16 +644,74 @@ function getByPath(obj: unknown, path: string): unknown {
   }, obj);
 }
 
-const pluralRulesCache = new Map<string, Intl.PluralRules>();
+const MAX_INTL_CACHE_SIZE = 200;
+
+function stableStringify(value: unknown): string {
+  if (!value || typeof value !== "object") {
+    return "";
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
+function createIntlCache<TFormatter, TOptions = undefined>(
+  factory: (locale: string, options?: TOptions) => TFormatter,
+) {
+  const cache = new Map<string, TFormatter>();
+
+  return (locale: string, options?: TOptions): TFormatter => {
+    const key = `${locale}:${stableStringify(options)}`;
+    const cached = cache.get(key);
+    if (cached) {
+      return cached;
+    }
+
+    const instance = factory(locale, options);
+    if (cache.size >= MAX_INTL_CACHE_SIZE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(key, instance);
+    return instance;
+  };
+}
+
+const getNumberFormatter = createIntlCache<
+  Intl.NumberFormat,
+  Intl.NumberFormatOptions
+>((locale, options) => new Intl.NumberFormat(locale, options));
+
+const getDateTimeFormatter = createIntlCache<
+  Intl.DateTimeFormat,
+  Intl.DateTimeFormatOptions
+>((locale, options) => new Intl.DateTimeFormat(locale, options));
+
+const getRelativeTimeFormatter = createIntlCache<
+  Intl.RelativeTimeFormat,
+  Intl.RelativeTimeFormatOptions
+>((locale, options) => new Intl.RelativeTimeFormat(locale, options));
+
+const getListFormatter = createIntlCache<
+  Intl.ListFormat,
+  Intl.ListFormatOptions
+>((locale, options) => new Intl.ListFormat(locale, options));
+
+const getDisplayNamesFormatter = createIntlCache<
+  Intl.DisplayNames,
+  Intl.DisplayNamesOptions
+>((locale, options) => new Intl.DisplayNames(locale, options ?? { type: "language" }));
+
+const getPluralRules = createIntlCache<Intl.PluralRules>(
+  (locale) => new Intl.PluralRules(locale),
+);
 
 function getPluralCategory(locale: string, count: number): string {
   try {
-    let rules = pluralRulesCache.get(locale);
-    if (!rules) {
-      rules = new Intl.PluralRules(locale);
-      pluralRulesCache.set(locale, rules);
-    }
-    return rules.select(count);
+    return getPluralRules(locale).select(count);
   } catch {
     return count === 1 ? "one" : "other";
   }

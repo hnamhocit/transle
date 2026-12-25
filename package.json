@@ -1,6 +1,6 @@
 {
   "name": "@hnamhocit/transle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A tiny TypeScript-first i18n toolkit for modern web apps.",
   "type": "module",
   "private": false,
@@ -47,6 +47,7 @@
     "build": "tsup",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "bench": "node benchmarks/run.mjs",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build"
   },
   "peerDependencies": {

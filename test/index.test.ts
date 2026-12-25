@@ -400,9 +400,10 @@ describe("escaped braces, formatters, and locale schema parity", () => {
     i18n.t("docs.mixed", { user: "Nam", name: "extra" });
   });
 
-  it("formats numbers and dates using active locale", () => {
+  it("formats numbers and dates using active locale and default timeZone", () => {
     const i18n = createI18n({
       defaultLocale: "en",
+      timeZone: "UTC",
       messages: {
         en: { ok: "OK" },
         vi: { ok: "OK" },
@@ -411,16 +412,92 @@ describe("escaped braces, formatters, and locale schema parity", () => {
 
     expect(i18n.formatNumber(1234567)).toBe("1,234,567");
     expect(
-      i18n.formatDate(new Date("2026-01-15T00:00:00Z"), {
+      i18n.formatDate(new Date("2026-01-15T20:00:00Z"), {
         year: "numeric",
         month: "short",
         day: "numeric",
-        timeZone: "UTC",
       }),
-    ).toContain("2026");
+    ).toBe("Jan 15, 2026");
+
+    // Explicit timeZone option overrides config.timeZone
+    expect(
+      i18n.formatDate(new Date("2026-01-15T20:00:00Z"), {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        timeZone: "Asia/Ho_Chi_Minh",
+      }),
+    ).toBe("Jan 16, 2026");
 
     i18n.setLocale("vi");
     expect(i18n.formatNumber(1234567)).toBe("1.234.567");
+  });
+
+  it("formats currency separately from locale, including compact notation", () => {
+    const i18n = createI18n({
+      defaultLocale: "en",
+      messages: {
+        en: { ok: "OK" },
+        vi: { ok: "OK" },
+      },
+    });
+
+    expect(i18n.formatCurrency(49.5, "USD")).toBe("$49.50");
+    expect(i18n.formatCurrency(1299000, "VND")).toMatch(/1,299,000/);
+    expect(
+      i18n.formatCurrency(1200000, "USD", { notation: "compact" }),
+    ).toMatch(/1\.2M/);
+
+    i18n.setLocale("vi");
+    // Vietnamese user viewing USD or VND currency
+    const vnd = i18n.formatCurrency(1299000, "VND");
+    expect(vnd).toContain("1.299.000");
+    expect(i18n.formatCurrency(49.5, "USD")).toContain("49,50");
+    expect(
+      i18n.formatCurrency(1500000, "VND", { notation: "compact" }),
+    ).toMatch(/1,5/);
+  });
+
+  it("formats relative time, lists, and display names", () => {
+    const i18n = createI18n({
+      defaultLocale: "en",
+      messages: {
+        en: { ok: "OK" },
+        vi: { ok: "OK" },
+        ja: { ok: "OK" },
+      },
+    });
+
+    expect(i18n.formatRelativeTime(-2, "hour")).toBe("2 hours ago");
+    expect(i18n.formatRelativeTime(-1, "day", { numeric: "auto" })).toBe(
+      "yesterday",
+    );
+    expect(i18n.formatList(["A", "B", "C"])).toBe("A, B, and C");
+    expect(i18n.formatDisplayName("vi")).toBe("Vietnamese");
+    expect(i18n.formatDisplayName("JP", { type: "region" })).toBe("Japan");
+
+    i18n.setLocale("vi");
+    expect(i18n.formatRelativeTime(-3, "day")).toContain("3 ngày trước");
+    expect(i18n.formatList(["A", "B", "C"])).toBe("A, B và C");
+    expect(i18n.formatDisplayName("ja")).toContain("Nhật");
+
+    i18n.setLocale("ja");
+    expect(i18n.formatRelativeTime(-2, "hour")).toBe("2 時間前");
+  });
+
+  it("caches Intl formatter instances across repeated calls", () => {
+    const spy = vi.spyOn(Intl, "NumberFormat");
+    const i18n = createI18n({
+      defaultLocale: "en",
+      messages: { en: { ok: "OK" } },
+    });
+
+    // Use a unique option combination so earlier tests haven't populated it
+    i18n.formatCurrency(100, "GBP", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+    i18n.formatCurrency(200, "GBP", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
   });
 
   it("enforces locale key parity via createLocale and LocaleSchema", () => {

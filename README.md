@@ -91,13 +91,33 @@ Pluralization uses `Intl.PluralRules` for the active locale (`zero`, `one`, `two
 
 To render literal braces without triggering interpolation, double them: `"Use {{name}} in templates"` renders as `"Use {name} in templates"` and requires no params.
 
-## Number & Date Formatting
+## Intl Formatting Helpers
+
+All `Intl.*` formatters are cached internally per `${locale}:${options}` (bounded LRU-style cache, 0 dependencies) for fast repeated rendering across long lists.
 
 ```ts
-i18n.formatNumber(1234567.89, { style: "currency", currency: "USD" });
-// "$1,234,567.89" (en) -> adapts automatically when locale changes
+const i18n = createI18n({
+  defaultLocale: "vi",
+  timeZone: "Asia/Ho_Chi_Minh", // Prevents SSR UTC vs client timezone mismatch
+  messages: { vi },
+});
 
-i18n.formatDate(new Date(), { dateStyle: "medium" });
+// Numbers & Currency (currency is decoupled from locale)
+i18n.formatNumber(1234567.89);
+i18n.formatCurrency(1299000, "VND");                         // "1.299.000 ₫"
+i18n.formatCurrency(49.5, "USD");                            // "49,50 US$"
+i18n.formatCurrency(1500000, "VND", { notation: "compact" }); // "1,5 Tr ₫"
+
+// Dates (uses config.timeZone unless overridden)
+i18n.formatDate("2026-01-15T20:00:00Z", { dateStyle: "medium" });
+i18n.formatDate("2026-01-15T20:00:00Z", { dateStyle: "medium", timeZone: "UTC" });
+
+// Relative time, lists & display names
+i18n.formatRelativeTime(-2, "hour");                         // "2 giờ trước"
+i18n.formatRelativeTime(-1, "day", { numeric: "auto" });     // "hôm qua"
+i18n.formatList(["A", "B", "C"]);                            // "A, B và C"
+i18n.formatDisplayName("ja");                                // "Tiếng Nhật"
+i18n.formatDisplayName("JP", { type: "region" });            // "Nhật Bản"
 ```
 
 ## Locale Key Parity
@@ -240,8 +260,12 @@ import { createI18n as createReactI18n } from "@hnamhocit/transle/react";
 - `createLocale<typeof en>()(locale)` enforces full key parity against a schema locale at compile time.
 - `defineMessages({ en, vi, ... })` preserves literal types when combining separate locale imports.
 - `t(key, params?)` resolves a dot-path key with strict compile-time param and plural validation (`{{var}}` escapes literal braces).
-- `formatNumber(value, options?)` formats numbers/currencies using `Intl.NumberFormat` for the active locale.
-- `formatDate(value, options?)` formats dates using `Intl.DateTimeFormat` for the active locale.
+- `formatNumber(value, options?)` formats numbers using cached `Intl.NumberFormat` for the active locale.
+- `formatCurrency(value, currency, options?)` formats currency separately from locale (supports `{ notation: "compact" }`).
+- `formatDate(value, options?)` formats dates using cached `Intl.DateTimeFormat` with SSR-safe `config.timeZone` fallback.
+- `formatRelativeTime(value, unit, options?)` formats relative time via cached `Intl.RelativeTimeFormat`.
+- `formatList(values, options?)` formats lists via cached `Intl.ListFormat`.
+- `formatDisplayName(code, options?)` formats language/region/currency display names via cached `Intl.DisplayNames` (defaults to `{ type: "language" }`).
 - `setLocale(locale)` switches locale (loading lazily if configured in `loaders`) and returns a `Promise<void>`.
 - `loadLocale(locale)` preloads a lazy locale without switching to it.
 - `hydrate()` restores the persisted locale from `localStorage` (and optional `detectBrowserLocale`) safely on the client.

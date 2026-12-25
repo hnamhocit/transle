@@ -1,0 +1,16 @@
+{
+  "name": "transle-benchmarks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node run.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "i18next": "^25.0.0",
+    "react": "^19.2.0",
+    "react-i18next": "^15.5.0",
+    "react-intl": "^7.1.0",
+    "@formatjs/intl": "^3.1.0"
+  }
+}
