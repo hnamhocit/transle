@@ -12,6 +12,20 @@ export type LocaleSchema<T> = {
       : never;
 };
 
+type ExactLocale<TSchema, TLocale> = TSchema extends string
+  ? TLocale extends string
+    ? TLocale
+    : never
+  : TSchema extends Record<string, unknown>
+    ? TLocale extends Record<string, unknown>
+      ? {
+          [K in keyof TSchema]: K extends keyof TLocale
+            ? ExactLocale<TSchema[K], TLocale[K]>
+            : never;
+        } & Record<Exclude<keyof TLocale, keyof TSchema>, never>
+      : never
+    : never;
+
 export type LocaleLoader = () => Promise<
   MessageTree | { default: MessageTree }
 >;
@@ -40,9 +54,13 @@ export type MessageAt<T, K extends string> =
       ? T[K]
       : never;
 
-export type InterpolationValue = string | number;
+export type InterpolationValue = string | number | boolean | InterpolationParams;
 
-export type InterpolationParams = Record<string, InterpolationValue>;
+export interface InterpolationParams {
+  [key: string]: InterpolationValue;
+}
+
+type InterpolationPrimitive = string | number | boolean;
 
 type TrimLeft<S extends string> = S extends
   | ` ${infer R}`
@@ -76,19 +94,37 @@ type IsValidParamName<S extends string> = S extends ""
       ? false
       : true;
 
-type StripEscapedBraces<S extends string> =
-  S extends `${infer Before}{{${string}}}${infer After}`
-    ? `${Before}${StripEscapedBraces<After>}`
-    : S;
+type ParamPath<Name extends string, Value> = Name extends `${infer Head}.${infer Tail}`
+  ? Head extends ""
+    ? unknown
+    : { [K in Head]: ParamPath<Tail, Value> }
+  : Name extends ""
+    ? unknown
+    : { [K in Name]: Value };
+
+type UnionToIntersection<T> = (T extends unknown ? (value: T) => void : never) extends (
+  value: infer I,
+) => void
+  ? I
+  : never;
 
 type ParseBranchContent<S extends string> =
   S extends `${infer BeforeClose}}${infer AfterClose}`
-    ? BeforeClose extends `${string}{${infer VarName}`
-      ? (IsValidParamName<Trim<VarName>> extends true
-          ? { [K in Trim<VarName>]: InterpolationValue }
-          : unknown) &
-          ParseBranchContent<AfterClose>
-      : ParsePluralBody<AfterClose>
+    ? BeforeClose extends `${infer BeforeEsc}{{${string}`
+      ? AfterClose extends `}${infer AfterEscaped}`
+        ? ParseMessage<BeforeEsc> & ParseBranchContent<AfterEscaped>
+        : BeforeClose extends `${string}{${infer VarName}`
+          ? (IsValidParamName<Trim<VarName>> extends true
+              ? ParamPath<Trim<VarName>, InterpolationPrimitive>
+              : unknown) &
+              ParseBranchContent<AfterClose>
+          : ParsePluralBody<AfterClose>
+      : BeforeClose extends `${string}{${infer VarName}`
+        ? (IsValidParamName<Trim<VarName>> extends true
+            ? ParamPath<Trim<VarName>, InterpolationPrimitive>
+            : unknown) &
+            ParseBranchContent<AfterClose>
+        : ParsePluralBody<AfterClose>
     : unknown;
 
 type ParsePluralBody<S extends string> =
@@ -100,40 +136,57 @@ type ParsePluralBody<S extends string> =
 
 type ParseMessage<S extends string> =
   S extends `${string}{${infer AfterOpen}`
-    ? AfterOpen extends `${infer Name}, plural,${infer Rest}`
-      ? IsValidParamName<Trim<Name>> extends true
-        ? { [K in Trim<Name>]: number } & ParsePluralBody<Rest>
+    ? AfterOpen extends `{${string}}}${infer Tail}`
+      ? ParseMessage<Tail>
+      : AfterOpen extends `${infer Name}, plural,${infer Rest}`
+        ? IsValidParamName<Trim<Name>> extends true
+          ? ParamPath<Trim<Name>, number> & ParsePluralBody<Rest>
+          : AfterOpen extends `${infer VarName}}${infer Tail}`
+            ? (IsValidParamName<Trim<VarName>> extends true
+                ? ParamPath<Trim<VarName>, InterpolationPrimitive>
+                : unknown) &
+                ParseMessage<Tail>
+            : unknown
         : AfterOpen extends `${infer VarName}}${infer Tail}`
           ? (IsValidParamName<Trim<VarName>> extends true
-              ? { [K in Trim<VarName>]: InterpolationValue }
+              ? ParamPath<Trim<VarName>, InterpolationPrimitive>
               : unknown) &
               ParseMessage<Tail>
           : unknown
-      : AfterOpen extends `${infer VarName}}${infer Tail}`
-        ? (IsValidParamName<Trim<VarName>> extends true
-            ? { [K in Trim<VarName>]: InterpolationValue }
-            : unknown) &
-            ParseMessage<Tail>
-        : unknown
     : unknown;
 
 type Prettify<T> = { [K in keyof T]: T[K] } & {};
+
+type ExactParams<TActual, TExpected> = TActual & {
+  [K in keyof TActual]: K extends keyof TExpected
+    ? TExpected[K] extends Record<string, unknown>
+      ? ExactParams<TActual[K], TExpected[K]>
+      : TActual[K]
+    : never;
+};
+
+type ParseMessages<TMessage extends string> = UnionToIntersection<
+  TMessage extends unknown ? ParseMessage<TMessage> : never
+>;
 
 export type ParamsOf<TMessage> = [TMessage] extends [never]
   ? InterpolationParams
   : string extends TMessage
     ? InterpolationParams
-    : TMessage extends string
-      ? Prettify<ParseMessage<StripEscapedBraces<TMessage>>>
+    : [TMessage] extends [string]
+      ? Prettify<ParseMessages<TMessage>>
       : never;
 
-export type TArgs<TMessage> = [TMessage] extends [never]
+export type TArgs<
+  TMessage,
+  TParams = ParamsOf<TMessage>,
+> = [TMessage] extends [never]
   ? [params?: InterpolationParams]
   : string extends TMessage
-    ? [params?: InterpolationParams]
+    ? [params?: ExactParams<TParams, InterpolationParams>]
     : [keyof ParamsOf<TMessage>] extends [never]
       ? []
-      : [params: ParamsOf<TMessage>];
+      : [params: ExactParams<TParams, ParamsOf<TMessage>>];
 
 export type I18nListener = () => void;
 
@@ -184,9 +237,20 @@ export interface I18nInstance<
   TLoaders extends LocaleLoaders = Record<never, LocaleLoader>,
   TFallbackLocale extends (keyof TMessages & string) | undefined = undefined,
 > {
-  t: <K extends ValidKeys<TMessages, TDefaultLocale, TFallbackLocale>>(
+  t: <
+    K extends ValidKeys<TMessages, TDefaultLocale, TFallbackLocale>,
+    TParams extends ParamsOf<ResolveMessage<
+      TMessages,
+      TDefaultLocale,
+      TFallbackLocale,
+      K
+    >>,
+  >(
     key: K,
-    ...args: TArgs<ResolveMessage<TMessages, TDefaultLocale, TFallbackLocale, K>>
+    ...args: TArgs<
+      ResolveMessage<TMessages, TDefaultLocale, TFallbackLocale, K>,
+      TParams
+    >
   ) => string;
 
   formatNumber: (value: number, options?: Intl.NumberFormatOptions) => string;
@@ -240,8 +304,8 @@ export function defineLocale<const TLocale extends MessageTree>(locale: TLocale)
 }
 
 export function createLocale<TSchema extends MessageTree>() {
-  return function defineTypedLocale<const TLocale extends LocaleSchema<TSchema>>(
-    locale: TLocale,
+  return function defineTypedLocale<const TLocale>(
+    locale: TLocale & LocaleSchema<TSchema> & ExactLocale<TSchema, TLocale>,
   ) {
     return locale;
   };
@@ -270,8 +334,14 @@ export function createI18n<
   type Key = ValidKeys<TMessages, TDefaultLocale, TFallbackLocale>;
 
   const listeners = new Set<I18nListener>();
-  const loadedMessages: Record<string, MessageTree> = { ...config.messages };
-  const loaders: Record<string, LocaleLoader> = { ...(config.loaders ?? {}) };
+  const loadedMessages: Record<string, MessageTree> = Object.assign(
+    Object.create(null) as Record<string, MessageTree>,
+    config.messages,
+  );
+  const loaders: Record<string, LocaleLoader> = Object.assign(
+    Object.create(null) as Record<string, LocaleLoader>,
+    config.loaders ?? {},
+  );
   const inFlight = new Map<string, Promise<MessageTree>>();
 
   const persistKey =
@@ -284,6 +354,7 @@ export function createI18n<
   let loadingCount = 0;
   let version = 0;
   let hydrated = false;
+  let hydrationPromise: Promise<void> | undefined;
 
   const serverSnapshot = `${config.defaultLocale}:0:0`;
   let currentSnapshot = serverSnapshot;
@@ -300,8 +371,14 @@ export function createI18n<
     }
   }
 
+  function emitIfChanged(previousLocale: Locale, wasLoading: boolean) {
+    if (previousLocale !== currentLocale || wasLoading !== (loadingCount > 0)) {
+      emit();
+    }
+  }
+
   function hasLocale(locale: string): locale is Locale {
-    return locale in loadedMessages || locale in loaders;
+    return Object.hasOwn(loadedMessages, locale) || Object.hasOwn(loaders, locale);
   }
 
   function subscribe(listener: I18nListener) {
@@ -313,11 +390,11 @@ export function createI18n<
   }
 
   async function loadLocale(locale: Locale): Promise<void> {
-    if (locale in loadedMessages) {
+    if (Object.hasOwn(loadedMessages, locale)) {
       return;
     }
 
-    const loader = loaders[locale];
+    const loader = Object.hasOwn(loaders, locale) ? loaders[locale] : undefined;
     if (!loader) {
       if (config.dev) {
         console.warn(`[transle] Unknown locale "${locale}".`);
@@ -327,18 +404,30 @@ export function createI18n<
 
     let promise = inFlight.get(locale);
     if (!promise) {
-      promise = loader().then((mod) => {
-        const tree =
-          mod &&
-          typeof mod === "object" &&
-          "default" in mod &&
-          mod.default &&
-          typeof mod.default === "object"
-            ? (mod.default as MessageTree)
-            : (mod as MessageTree);
-        loadedMessages[locale] = tree;
-        return tree;
-      });
+      try {
+        promise = Promise.resolve(loader()).then((mod) => {
+          const tree =
+            mod &&
+            typeof mod === "object" &&
+            Object.hasOwn(mod, "default") &&
+            mod.default &&
+            typeof mod.default === "object" &&
+            !Array.isArray(mod.default)
+              ? mod.default
+              : mod;
+
+          if (!isMessageTree(tree)) {
+            throw new TypeError(
+              `[transle] Locale loader for "${locale}" did not return a message object.`,
+            );
+          }
+
+          loadedMessages[locale] = tree;
+          return tree;
+        });
+      } catch (error) {
+        promise = Promise.reject(error);
+      }
       inFlight.set(locale, promise);
     }
 
@@ -357,41 +446,49 @@ export function createI18n<
       return Promise.resolve();
     }
 
-    if (locale in loadedMessages) {
+    if (Object.hasOwn(loadedMessages, locale)) {
+      const previousLocale = currentLocale;
+      const wasLoading = loadingCount > 0;
       pendingLocale = null;
       currentLocale = locale;
 
-      if (shouldPersist && canUseStorage() && config.persist) {
-        window.localStorage.setItem(persistKey, locale);
+      if (shouldPersist && config.persist) {
+        persistLocale(locale, persistKey, config.dev);
       }
 
-      emit();
+      emitIfChanged(previousLocale, wasLoading);
       return Promise.resolve();
     }
 
+    const previousLocale = currentLocale;
+    const wasLoading = loadingCount > 0;
     pendingLocale = locale;
     loadingCount += 1;
-    emit();
+    emitIfChanged(previousLocale, wasLoading);
 
     return loadLocale(locale)
       .then(() => {
+        const previousLocale = currentLocale;
+        const wasLoading = loadingCount > 0;
         loadingCount = Math.max(0, loadingCount - 1);
         if (pendingLocale === locale) {
           pendingLocale = null;
           currentLocale = locale;
 
-          if (shouldPersist && canUseStorage() && config.persist) {
-            window.localStorage.setItem(persistKey, locale);
+          if (shouldPersist && config.persist) {
+            persistLocale(locale, persistKey, config.dev);
           }
         }
-        emit();
+        emitIfChanged(previousLocale, wasLoading);
       })
       .catch((error) => {
+        const previousLocale = currentLocale;
+        const wasLoading = loadingCount > 0;
         loadingCount = Math.max(0, loadingCount - 1);
         if (pendingLocale === locale) {
           pendingLocale = null;
         }
-        emit();
+        emitIfChanged(previousLocale, wasLoading);
         if (config.dev) {
           console.warn(`[transle] Failed to load locale "${locale}".`, error);
         }
@@ -433,29 +530,41 @@ export function createI18n<
   }
 
   function hydrate(): Promise<void> {
-    if (hydrated) {
-      return Promise.resolve();
-    }
-    hydrated = true;
+    if (hydrationPromise) return hydrationPromise;
+    if (hydrated) return Promise.resolve();
 
-    if (canUseStorage() && config.persist) {
-      const storedLocale = window.localStorage.getItem(persistKey);
-      if (storedLocale && hasLocale(storedLocale)) {
-        if (storedLocale !== currentLocale) {
-          return applyLocale(storedLocale, false);
+    hydrationPromise = Promise.resolve()
+      .then(() => {
+        if (config.persist) {
+          const storedLocale = readPersistedLocale(persistKey, config.dev);
+          if (storedLocale && hasLocale(storedLocale)) {
+            if (storedLocale !== currentLocale) {
+              return applyLocale(storedLocale, false);
+            }
+            return;
+          }
         }
-        return Promise.resolve();
-      }
-    }
 
-    if (config.detectBrowserLocale) {
-      const detected = detectLocaleFromBrowser();
-      if (detected && detected !== currentLocale) {
-        return applyLocale(detected, false);
-      }
-    }
+        if (config.detectBrowserLocale) {
+          const detected = detectLocaleFromBrowser();
+          if (detected && detected !== currentLocale) {
+            return applyLocale(detected, false);
+          }
+        }
 
-    return Promise.resolve();
+        return undefined;
+      })
+      .then(
+        () => {
+          hydrated = true;
+        },
+        (error: unknown) => {
+          hydrationPromise = undefined;
+          throw error;
+        },
+      );
+
+    return hydrationPromise;
   }
 
   function getLocale() {
@@ -486,11 +595,7 @@ export function createI18n<
     value: number,
     options?: Intl.NumberFormatOptions,
   ): string {
-    try {
-      return getNumberFormatter(currentLocale, options).format(value);
-    } catch {
-      return String(value);
-    }
+    return getNumberFormatter(currentLocale, options).format(value);
   }
 
   function formatCurrency(
@@ -498,15 +603,11 @@ export function createI18n<
     currency: string,
     options?: Omit<Intl.NumberFormatOptions, "style" | "currency">,
   ): string {
-    try {
-      return getNumberFormatter(currentLocale, {
-        ...options,
-        style: "currency",
-        currency,
-      }).format(value);
-    } catch {
-      return `${value} ${currency}`;
-    }
+    return getNumberFormatter(currentLocale, {
+      ...options,
+      style: "currency",
+      currency,
+    }).format(value);
   }
 
   function formatDate(
@@ -520,11 +621,7 @@ export function createI18n<
         ? { ...options, timeZone: resolvedTimeZone }
         : options;
 
-    try {
-      return getDateTimeFormatter(currentLocale, resolvedOptions).format(date);
-    } catch {
-      return date.toISOString();
-    }
+    return getDateTimeFormatter(currentLocale, resolvedOptions).format(date);
   }
 
   function formatRelativeTime(
@@ -532,14 +629,7 @@ export function createI18n<
     unit: Intl.RelativeTimeFormatUnit,
     options?: Intl.RelativeTimeFormatOptions,
   ): string {
-    try {
-      return getRelativeTimeFormatter(currentLocale, options).format(
-        value,
-        unit,
-      );
-    } catch {
-      return `${value} ${unit}`;
-    }
+    return getRelativeTimeFormatter(currentLocale, options).format(value, unit);
   }
 
   function formatList(
@@ -547,11 +637,7 @@ export function createI18n<
     options?: Intl.ListFormatOptions,
   ): string {
     const items = Array.from(values);
-    try {
-      return getListFormatter(currentLocale, options).format(items);
-    } catch {
-      return items.join(", ");
-    }
+    return getListFormatter(currentLocale, options).format(items);
   }
 
   function formatDisplayName(
@@ -561,17 +647,18 @@ export function createI18n<
     const resolvedOptions: Intl.DisplayNamesOptions = options ?? {
       type: "language",
     };
-    try {
-      return getDisplayNamesFormatter(currentLocale, resolvedOptions).of(code) ?? code;
-    } catch {
-      return code;
-    }
+    return getDisplayNamesFormatter(currentLocale, resolvedOptions).of(code) ?? code;
   }
 
-  function t<K extends Key>(
+  function t<
+    K extends Key,
+    TParams extends
+      ParamsOf<ResolveMessage<TMessages, TDefaultLocale, TFallbackLocale, K>>,
+  >(
     key: K,
     ...args: TArgs<
-      ResolveMessage<TMessages, TDefaultLocale, TFallbackLocale, K>
+      ResolveMessage<TMessages, TDefaultLocale, TFallbackLocale, K>,
+      TParams
     >
   ): string {
     const path = key as string;
@@ -636,7 +723,7 @@ export function createI18n<
 
 function getByPath(obj: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((acc, key) => {
-    if (acc && typeof acc === "object" && key in acc) {
+    if (acc && typeof acc === "object" && Object.hasOwn(acc, key)) {
       return (acc as Record<string, unknown>)[key];
     }
 
@@ -665,6 +752,8 @@ function createIntlCache<TFormatter, TOptions = undefined>(
     const key = `${locale}:${stableStringify(options)}`;
     const cached = cache.get(key);
     if (cached) {
+      cache.delete(key);
+      cache.set(key, cached);
       return cached;
     }
 
@@ -710,15 +799,11 @@ const getPluralRules = createIntlCache<Intl.PluralRules>(
 );
 
 function getPluralCategory(locale: string, count: number): string {
-  try {
-    return getPluralRules(locale).select(count);
-  } catch {
-    return count === 1 ? "one" : "other";
-  }
+  return getPluralRules(locale).select(count);
 }
 
 function parsePluralBranches(body: string): Record<string, string> {
-  const branches: Record<string, string> = {};
+  const branches = Object.create(null) as Record<string, string>;
   let i = 0;
 
   while (i < body.length) {
@@ -764,7 +849,7 @@ function formatMessage(
     if (message[i] === "{" && message[i + 1] === "{") {
       const closeIdx = message.indexOf("}}", i + 2);
       if (closeIdx !== -1) {
-        result += "{" + message.slice(i + 2, closeIdx) + "}";
+        result += `{${message.slice(i + 2, closeIdx)}}`;
         i = closeIdx + 2;
         continue;
       }
@@ -791,11 +876,11 @@ function formatMessage(
     }
 
     const inner = message.slice(start + 1, i - 1);
-    const pluralMatch = inner.match(/^(\w+)\s*,\s*plural\s*,([\s\S]*)$/);
+    const pluralMatch = inner.match(/^([^,\s]+)\s*,\s*plural\s*,([\s\S]*)$/);
 
     if (pluralMatch) {
       const paramName = pluralMatch[1];
-      const rawValue = params?.[paramName];
+      const rawValue = getInterpolationValue(params, paramName);
 
       if (typeof rawValue !== "number") {
         if (dev) {
@@ -819,9 +904,9 @@ function formatMessage(
     }
 
     const paramName = inner.trim();
-    if (/^\w+$/.test(paramName)) {
-      const value = params?.[paramName];
-      if (value === undefined || value === null) {
+    if (/^[^{}\s,#=]+$/.test(paramName)) {
+      const value = getInterpolationValue(params, paramName);
+      if (value === undefined) {
         if (dev) {
           console.warn(
             `[transle] Missing interpolation param "{${paramName}}" for key "${key}".`,
@@ -839,8 +924,81 @@ function formatMessage(
   return result;
 }
 
-function canUseStorage() {
-  return (
-    typeof window !== "undefined" && typeof window.localStorage !== "undefined"
-  );
+function getInterpolationValue(
+  params: InterpolationParams | undefined,
+  path: string,
+): string | number | boolean | undefined {
+  let current: unknown = params;
+  for (const key of path.split(".")) {
+    if (
+      !current ||
+      typeof current !== "object" ||
+      !Object.hasOwn(current, key)
+    ) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[key];
+  }
+
+  return typeof current === "string" ||
+    typeof current === "number" ||
+    typeof current === "boolean"
+    ? current
+    : undefined;
+}
+
+function isMessageTree(value: unknown): value is MessageTree {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const visited = new WeakSet<object>();
+  const isTree = (candidate: object): boolean => {
+    if (visited.has(candidate)) return true;
+    visited.add(candidate);
+
+    return Object.values(candidate).every(
+      (entry) =>
+        typeof entry === "string" ||
+        (entry !== null &&
+          typeof entry === "object" &&
+          !Array.isArray(entry) &&
+          isTree(entry)),
+    );
+  };
+
+  return isTree(value);
+}
+
+function getStorage(dev?: boolean): Storage | undefined {
+  try {
+    if (typeof window === "undefined") return undefined;
+    return window.localStorage;
+  } catch (error) {
+    if (dev) console.warn("[transle] Could not access localStorage.", error);
+    return undefined;
+  }
+}
+
+function readPersistedLocale(key: string, dev?: boolean): string | null {
+  const storage = getStorage(dev);
+  if (!storage) return null;
+
+  try {
+    return storage.getItem(key);
+  } catch (error) {
+    if (dev) console.warn("[transle] Could not read the persisted locale.", error);
+    return null;
+  }
+}
+
+function persistLocale(locale: string, key: string, dev?: boolean): void {
+  const storage = getStorage(dev);
+  if (!storage) return;
+
+  try {
+    storage.setItem(key, locale);
+  } catch (error) {
+    if (dev) console.warn("[transle] Could not persist the locale.", error);
+  }
 }

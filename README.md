@@ -1,6 +1,6 @@
 # transle
 
-A tiny TypeScript-first i18n toolkit for modern web apps — strict compile-time keys & interpolation params, pluralization, lazy-loaded locales, and SSR-safe persistence with zero dependencies.
+A tiny TypeScript-first i18n toolkit for modern web apps — compile-time key and interpolation checks, pluralization, lazy-loaded locales, and SSR-safe persistence with zero runtime dependencies.
 
 Website: [transle.vercel.app](https://transle.vercel.app)
 
@@ -15,6 +15,27 @@ If you use the React hook entry:
 ```bash
 npm install @hnamhocit/transle react
 ```
+
+Transle targets ES2022 runtimes (Node.js 16.9 or newer). Type-safe literal
+inference requires TypeScript 5.0 or newer. The React entry supports React 18+
+and treats React as an optional peer dependency.
+
+## Bundle Size
+
+Measured from a production build using the reproducible commands
+`npm ci --prefix benchmarks && npm run build && npm run bench`. The benchmark
+bundles a small app using each entry with esbuild 0.25.12, minification, tree
+shaking, the ES2022 browser target, and gzip level 9. React is external to the
+React entry bundle because it is a peer dependency.
+
+| Entry | Raw size | Gzip size |
+|---|---:|---:|
+| Core | 6,483 bytes | 2,680 bytes |
+| React | 6,789 bytes | 2,807 bytes |
+
+These are app bundle measurements for the benchmark fixture, not the on-disk
+package file sizes. See [`benchmarks/results.json`](benchmarks/results.json) for
+the full methodology and raw output.
 
 ## Quick Start
 
@@ -47,7 +68,7 @@ i18n.t("nav.home");
 // "Home"
 
 i18n.t("common.hello", { name: "Nam" });
-// "Hello Nam" — TypeScript requires `{ name: string | number }`!
+// "Hello Nam" — TypeScript requires `{ name: string | number | boolean }`!
 
 await i18n.setLocale("vi");
 
@@ -89,6 +110,13 @@ i18n.t("inbox.summary", { name: "Nam", count: 3 });
 
 Pluralization uses `Intl.PluralRules` for the active locale (`zero`, `one`, `two`, `few`, `many`, `other`) plus exact matches (`=0`, `=1`, ...), and replaces `#` with the count.
 
+Placeholders are required unless the message type has widened to a general
+`string`. Nested paths such as `{user.name}` take nested objects, and repeated
+placeholders only require one value. String, number, and boolean values are
+supported. Transle has no optional-placeholder syntax. At runtime, a missing,
+`null`, or `undefined` value leaves its `{placeholder}` text unchanged; in
+development mode it also warns.
+
 To render literal braces without triggering interpolation, double them: `"Use {{name}} in templates"` renders as `"Use {name} in templates"` and requires no params.
 
 ## Intl Formatting Helpers
@@ -114,7 +142,7 @@ i18n.formatDate("2026-01-15T20:00:00Z", { dateStyle: "medium", timeZone: "UTC" }
 
 // Relative time, lists & display names
 i18n.formatRelativeTime(-2, "hour");                         // "2 giờ trước"
-i18n.formatRelativeTime(-1, "day", { numeric: "auto" });     // "hôm qua"
+i18n.formatRelativeTime(-1, "day", { numeric: "auto" });     // "Hôm qua"
 i18n.formatList(["A", "B", "C"]);                            // "A, B và C"
 i18n.formatDisplayName("ja");                                // "Tiếng Nhật"
 i18n.formatDisplayName("JP", { type: "region" });            // "Nhật Bản"
@@ -163,9 +191,10 @@ export const useI18n = createI18n({
 await useI18n.setLocale("vi");
 ```
 
-- `loaders` accepts functions returning `Promise<MessageTree | { default: MessageTree }>` (works with ESM dynamic imports and `fetch`).
+- `loaders` accepts functions returning `Promise<MessageTree | { default: MessageTree }>`. ESM dynamic imports work directly; a fetch loader must return parsed locale JSON rather than the `Response` object.
 - Concurrent requests are deduplicated and race conditions are handled so the latest `setLocale` call always wins.
 - Use `i18n.isLoading()` to check if a locale chunk is currently loading, or `i18n.loadLocale("vi")` to preload without switching.
+- A loader rejection is returned to the caller and can be retried by calling `setLocale()` or `loadLocale()` again. React's automatic hydration reports a rejected load to the console and keeps the current locale.
 
 ## React & SSR-Safe Persistence (Next.js / Astro)
 
@@ -188,7 +217,13 @@ export function Greeting() {
   return (
     <div>
       <p>{i18n.t("common.hello", { name: "Nam" })}</p>
-      <button onClick={() => i18n.setLocale("vi")}>VI</button>
+      <button
+        onClick={() => {
+          void i18n.setLocale("vi").catch(console.error);
+        }}
+      >
+        VI
+      </button>
       <button onClick={() => i18n.setLocale("en")}>EN</button>
     </div>
   );
@@ -199,6 +234,11 @@ When `persist: true` (or `persist: { key: "app_locale" }`) or `detectBrowserLoca
 - Initial server render and client hydration **always** render `defaultLocale` via `useSyncExternalStore`'s `getServerSnapshot` — zero hydration mismatches in Next.js or Astro.
 - After hydration, `useI18n()` automatically runs `i18n.hydrate()` inside `useEffect` to restore the persisted locale from `localStorage` (or fall back to `navigator.languages` when `detectBrowserLocale: true`), including lazy-loaded locales.
 - In vanilla JS/TS apps, call `await i18n.hydrate()` at startup to restore the persisted/detected locale.
+
+If browser storage is blocked, Transle keeps working without persistence and
+prints a warning when `dev: true`. Invalid or unavailable stored locale names
+are ignored. A failed lazy load during vanilla `hydrate()` rejects so the
+caller can report or retry it.
 
 ## One File Per Locale
 
@@ -273,6 +313,28 @@ import { createI18n as createReactI18n } from "@hnamhocit/transle/react";
 - `getLocales()` returns all configured locales (both eager and lazy).
 - `isLoading()` returns `true` while a lazy locale is being loaded.
 - `subscribe(listener)` listens for locale/loading changes and returns an unsubscribe function.
+
+## Guarantees and Limitations
+
+- Key and parameter inference is strongest when locale messages retain literal
+  string types (for example, inline objects or `defineLocale()` results). If a
+  message is typed as plain `string`, Transle cannot know its placeholders and
+  accepts an optional general parameter object.
+- `createLocale<typeof en>()` enforces the same nested key shape. It does not
+  compare placeholder names between translated strings, so keep interpolation
+  placeholders aligned across locale values.
+- `t()` keys come from the default locale and the configured eager fallback
+  locale. Lazy loaders add locale names, not additional translation keys.
+- Missing runtime keys return their dot path. A configured fallback locale is
+  checked before that happens. Development warnings require `dev: true`.
+- `t()` returns plain text and does not create HTML. Use React text nodes or
+  `textContent` when displaying translated output; Transle does not sanitize
+  HTML.
+- Invalid Intl locales, options, currencies, dates, plural rules, and
+  relative-time units propagate native errors instead of returning a guessed
+  string.
+- Persistence and browser locale detection happen only when `hydrate()` runs.
+  The server snapshot and first client render use `defaultLocale`.
 
 ## Package Exports
 

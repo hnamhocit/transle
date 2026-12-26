@@ -102,7 +102,7 @@ async function main() {
   // Ensure fresh transle dist build exists
   const transleDist = path.join(rootDir, "dist", "index.js");
   if (!fs.existsSync(transleDist)) {
-    execFileSync("bun", ["run", "build"], { cwd: rootDir, stdio: "inherit" });
+    execFileSync("npm", ["run", "build"], { cwd: rootDir, stdio: "inherit" });
   }
 
   const translePkg = readJson(path.join(rootDir, "package.json"));

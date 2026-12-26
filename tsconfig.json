@@ -7,7 +7,6 @@
     "skipLibCheck": true,
     "ignoreDeprecations": "6.0",
     "noEmit": true,
-    "types": ["bun-types"],
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
   },

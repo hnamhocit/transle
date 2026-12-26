@@ -44,7 +44,9 @@ export function createI18n<
     );
 
     useEffect(() => {
-      void i18n.hydrate();
+      void i18n.hydrate().catch((error: unknown) => {
+        console.error("[transle] Automatic locale hydration failed.", error);
+      });
     }, []);
 
     return i18n;
