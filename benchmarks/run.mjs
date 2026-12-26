@@ -69,18 +69,24 @@ function measureBundle(name, source, external = []) {
   return { rawBytes, gzipBytes };
 }
 
+let benchSink = 0;
+
 function runBench(label, fn, { warmup = 20_000, iterations = 100_000, runs = 5 } = {}) {
   for (let i = 0; i < warmup; i++) {
-    fn(i);
+    const out = fn(i);
+    if (typeof out === "string") benchSink = (benchSink + out.length) | 0;
   }
 
   const samples = [];
   for (let r = 0; r < runs; r++) {
     const start = performance.now();
+    let localSink = 0;
     for (let i = 0; i < iterations; i++) {
-      fn(i);
+      const out = fn(i);
+      if (typeof out === "string") localSink = (localSink + out.length) | 0;
     }
     const elapsedMs = performance.now() - start;
+    benchSink = (benchSink ^ localSink) | 0;
     samples.push(elapsedMs);
   }
 
